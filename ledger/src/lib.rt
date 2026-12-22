@@ -1,0 +1,251 @@
+use std::vec;
+
+#[derive(Clone, Copy, Drop)]
+pub struct Account {
+    pub id: u32,
+    pub balance: u64,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum LedgerError {
+    Missing(u32),
+    Exists(u32),
+    Insufficient { needed: u64, available: u64 },
+    Overflow,
+    SameAccount,
+}
+
+#[derive(Drop)]
+pub struct Ledger {
+    accounts: Vec<Account>,
+    ghost unique: { specs.Unique accounts },
+}
+
+impl Ledger {
+    #[total]
+    pub fn new() -> Ledger
+        ensures { result.accounts ≡ [] }
+    {
+        Ledger { accounts: Vec::new() }
+    }
+
+    #[total]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.accounts }
+    {
+        self.accounts.len()
+    }
+
+    #[total]
+    pub fn account(&self, index: usize) -> Account
+        requires { index < length self.now.accounts }
+        ensures { specs.HasAt self.now.accounts index result }
+    {
+        *vec::at(&self.accounts, index)
+    }
+
+    #[total]
+    pub fn snapshot(&self) -> Vec<Account>
+        ensures { result ≡ self.now.accounts }
+    {
+        self.accounts.clone()
+    }
+
+    #[total]
+    fn find(&self, id: u32) -> Option<usize>
+        ensures {
+            elim result [
+              | Some index ↦
+                    (index < length self.now.accounts)
+                    × specs.IdAt self.now.accounts index id
+              | None ↦ ¬ (specs.HasId id self.now.accounts)
+            ]
+        }
+    {
+        let mut index = 0;
+        while index < self.accounts.len() {
+            if vec::at(&self.accounts, index).id == id {
+                return Some(index);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    #[total]
+    pub fn balance(&self, id: u32) -> Result<u64, LedgerError>
+        ensures {
+            elim result [
+              | Ok value ↦ specs.HasBalance self.now.accounts id value
+              | Err _ ↦ ¬ (specs.HasId id self.now.accounts)
+            ]
+        }
+    {
+        match self.find(id) {
+            Some(index) => Ok(vec::at(&self.accounts, index).balance),
+            None => Err(LedgerError::Missing(id)),
+        }
+    }
+
+    #[total]
+    pub fn total(&self) -> Option<u128>
+        ensures {
+            elim result [
+              | Some value ↦ value ≡ specs.sum self.now.accounts
+              | None ↦ 2 ^ 128 ≤ specs.sum self.now.accounts
+            ]
+        }
+    {
+        let mut sum: u128 = 0;
+        let mut index = 0;
+        while index < self.accounts.len() {
+            let balance = vec::at(&self.accounts, index).balance as u128;
+            match sum.checked_add(balance) {
+                Some(next) => sum = next,
+                None => return None,
+            }
+            index += 1;
+        }
+        Some(sum)
+    }
+
+    #[total]
+    pub fn open(&mut self, id: u32) -> Result<(), LedgerError>
+        ensures {
+            elim result [
+              | Ok _ ↦ self.new.accounts ≡ specs.opened self.old.accounts id
+              | Err _ ↦ (self.new.accounts ≡ self.old.accounts) × specs.HasId id self.old.accounts
+            ]
+        }
+    {
+        match self.find(id) {
+            Some(_) => Err(LedgerError::Exists(id)),
+            None => {
+                self.accounts.push(Account { id, balance: 0 });
+                Ok(())
+            }
+        }
+    }
+
+    #[total]
+    pub fn restore(&mut self, id: u32, balance: u64) -> Result<(), LedgerError>
+        ensures {
+            elim result [
+              | Ok _ ↦ self.new.accounts ≡ specs.restored self.old.accounts id balance
+              | Err _ ↦ (self.new.accounts ≡ self.old.accounts) × specs.HasId id self.old.accounts
+            ]
+        }
+    {
+        match self.find(id) {
+            Some(_) => Err(LedgerError::Exists(id)),
+            None => {
+                self.accounts.push(Account { id, balance });
+                Ok(())
+            }
+        }
+    }
+
+    #[total]
+    fn set_balance(&mut self, index: usize, balance: u64)
+        requires { index < length self.old.accounts }
+        ensures {
+            (account : _)
+            × specs.HasAt self.old.accounts index account
+            × (self.new.accounts ≡ specs.put self.old.accounts index (specs.account account.id balance))
+        }
+    {
+        let id = vec::at(&self.accounts, index).id;
+        *vec::at_mut(&mut self.accounts, index) = Account { id, balance };
+    }
+
+    #[total]
+    pub fn deposit(&mut self, id: u32, amount: u64) -> Result<u64, LedgerError>
+        ensures {
+            elim result [
+              | Ok value ↦
+                    specs.HasBalance self.old.accounts id (value - amount)
+                    × (self.new.accounts ≡ specs.credit id amount self.old.accounts)
+                    × (specs.sum self.new.accounts ≡ specs.sum self.old.accounts + amount)
+              | Err LedgerError::Missing missing ↦
+                    (missing ≡ id) × (self.new.accounts ≡ self.old.accounts) × ¬ (specs.HasId id self.old.accounts)
+              | Err LedgerError::Overflow ↦
+                    (self.new.accounts ≡ self.old.accounts)
+              | Err _ ↦ self.new.accounts ≡ self.old.accounts
+            ]
+        }
+    {
+        match self.find(id) {
+            None => Err(LedgerError::Missing(id)),
+            Some(index) => {
+                let current = vec::at(&self.accounts, index).balance;
+                match current.checked_add(amount) {
+                    None => Err(LedgerError::Overflow),
+                    Some(next) => {
+                        self.set_balance(index, next);
+                        Ok(next)
+                    }
+                }
+            }
+        }
+    }
+
+    #[total]
+    pub fn withdraw(&mut self, id: u32, amount: u64) -> Result<u64, LedgerError>
+        ensures {
+            elim result [
+              | Ok value ↦
+                    specs.HasBalance self.old.accounts id (value + amount)
+                    × (self.new.accounts ≡ specs.debit id amount self.old.accounts)
+                    × (specs.sum self.new.accounts + amount ≡ specs.sum self.old.accounts)
+              | Err LedgerError::Missing missing ↦
+                    (missing ≡ id) × (self.new.accounts ≡ self.old.accounts) × ¬ (specs.HasId id self.old.accounts)
+              | Err LedgerError::Insufficient { needed, available } ↦
+                    (needed ≡ amount)
+                    × specs.HasBalance self.old.accounts id available
+                    × (available < amount)
+                    × (self.new.accounts ≡ self.old.accounts)
+              | Err _ ↦ self.new.accounts ≡ self.old.accounts
+            ]
+        }
+    {
+        match self.find(id) {
+            None => Err(LedgerError::Missing(id)),
+            Some(index) => {
+                let current = vec::at(&self.accounts, index).balance;
+                if current < amount {
+                    Err(LedgerError::Insufficient { needed: amount, available: current })
+                } else {
+                    let next = current - amount;
+                    self.set_balance(index, next);
+                    Ok(next)
+                }
+            }
+        }
+    }
+
+    #[total]
+    pub fn transfer(&mut self, from: u32, to: u32, amount: u64) -> Result<(), LedgerError>
+        ensures {
+            elim result [
+              | Ok _ ↦
+                    (self.new.accounts ≡ specs.moved self.old.accounts from to amount)
+                    × (specs.sum self.new.accounts ≡ specs.sum self.old.accounts)
+              | Err _ ↦ self.new.accounts ≡ self.old.accounts
+            ]
+        }
+    {
+        if from == to {
+            return Err(LedgerError::SameAccount);
+        }
+        match self.withdraw(from, amount) {
+            Err(error) => Err(error),
+            Ok(_) => match self.deposit(to, amount) {
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    let _ = self.deposit(from, amount);
+                    Err(error)
+                }
+            },
+        }
+    }
+}

@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.ledger.types use Account
+from native.Bool use eqb
+from native.List use List, get_elem?, length
+from std.Bool use cond
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use ⊤, ⊥, ¬, ◌⊎◌, ◌×◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub same_id : Account → ℕ → Bool
+same_id account id = eqb account.id id
+
+abbrev pub HasId : ℕ → List Account → Type 0
+HasId _ [] = ⊥
+HasId id (account ∷ rest) = (account.id ≡ id) ⊎ HasId id rest
+
+abbrev pub Unique : List Account → Type 0
+Unique [] = ⊤
+Unique (account ∷ rest) = (¬ (HasId account.id rest)) × Unique rest
+
+abbrev pub sum : List Account → ℕ
+sum [] = 0
+sum (account ∷ rest) = account.balance + sum rest
+
+abbrev pub balance_of : ℕ → List Account → Option ℕ
+balance_of _ [] = none
+balance_of id (account ∷ rest) =
+    cond (same_id account id) (some account.balance) (balance_of id rest)
+
+abbrev pub HasBalance : List Account → ℕ → ℕ → Type 0
+HasBalance accounts id balance = balance_of id accounts ≡ some balance
+
+abbrev pub HasAt : List Account → ℕ → Account → Type 0
+HasAt accounts index account = get_elem? accounts index ≡ some account
+
+abbrev pub IdAt : List Account → ℕ → ℕ → Type 0
+IdAt accounts index id =
+    elim (get_elem? accounts index) [ some account ↦ account.id ≡ id | none ↦ ⊥ ]
+
+abbrev pub put : List Account → ℕ → Account → List Account
+put [] _ _ = []
+put (account ∷ rest) index value =
+    cond (eqb index 0) (value ∷ rest) (account ∷ put rest (index - 1) value)
+
+abbrev pub account : ℕ → ℕ → Account
+account id balance = record { id = id; balance = balance }
+
+abbrev pub credit : ℕ → ℕ → List Account → List Account
+credit _ _ [] = []
+credit id amount (item ∷ rest) =
+    cond (same_id item id)
+        (account item.id (item.balance + amount) ∷ rest)
+        (item ∷ credit id amount rest)
+
+abbrev pub debit : ℕ → ℕ → List Account → List Account
+debit _ _ [] = []
+debit id amount (item ∷ rest) =
+    cond (same_id item id)
+        (account item.id (item.balance - amount) ∷ rest)
+        (item ∷ debit id amount rest)
+
+abbrev pub opened : List Account → ℕ → List Account
+opened accounts id = accounts ++ [ account id 0 ]
+
+abbrev pub restored : List Account → ℕ → ℕ → List Account
+restored accounts id balance = accounts ++ [ account id balance ]
+
+abbrev pub moved : List Account → ℕ → ℕ → ℕ → List Account
+moved accounts from to amount = credit to amount (debit from amount accounts)

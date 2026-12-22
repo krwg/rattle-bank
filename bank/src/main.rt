@@ -1,0 +1,250 @@
+use std::env;
+use std::fs;
+use ledger::{Ledger, LedgerError};
+
+const LEDGER_PATH: &str = "ledger.txt";
+
+#[unconfined]
+fn usage() {
+    println!("bank open <id>");
+    println!("bank deposit <id> <amount>");
+    println!("bank withdraw <id> <amount>");
+    println!("bank transfer <from> <to> <amount>");
+    println!("bank balance <id>");
+    println!("bank total");
+    println!("bank list");
+}
+
+#[unconfined]
+fn fail(error: LedgerError) -> u8 {
+    match error {
+        LedgerError::Missing(id) => eprintln!("missing account {id}"),
+        LedgerError::Exists(id) => eprintln!("account {id} already exists"),
+        LedgerError::Insufficient { needed, available } => {
+            eprintln!("need {needed}, available {available}")
+        }
+        LedgerError::Overflow => eprintln!("balance overflow"),
+        LedgerError::SameAccount => eprintln!("from and to must differ"),
+    }
+    1
+}
+
+#[unconfined]
+fn load() -> Result<Ledger, u8> {
+    let text = match fs::read_to_string(LEDGER_PATH) {
+        Ok(text) => text,
+        Err(_) => return Ok(Ledger::new()),
+    };
+    let mut ledger = Ledger::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let Some(id_text) = words.next() else {
+            continue;
+        };
+        let Some(balance_text) = words.next() else {
+            eprintln!("bad ledger line");
+            return Err(1);
+        };
+        if words.next().is_some() {
+            eprintln!("bad ledger line");
+            return Err(1);
+        }
+        let Ok(id) = id_text.parse::<u32>() else {
+            eprintln!("bad account id");
+            return Err(1);
+        };
+        let Ok(balance) = balance_text.parse::<u64>() else {
+            eprintln!("bad balance");
+            return Err(1);
+        };
+        if ledger.restore(id, balance).is_err() {
+            eprintln!("duplicate account {id}");
+            return Err(1);
+        }
+    }
+    Ok(ledger)
+}
+
+#[unconfined]
+fn save(ledger: &Ledger) -> Result<(), u8> {
+    let mut text = String::new();
+    let mut index = 0;
+    while index < ledger.len() {
+        let account = ledger.account(index);
+        text.push_str(&format!("{} {}\n", account.id, account.balance));
+        index += 1;
+    }
+    match fs::write(LEDGER_PATH, text) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            eprintln!("cannot write ledger");
+            Err(1)
+        }
+    }
+}
+
+#[unconfined]
+fn parse_u32(text: &str) -> Result<u32, u8> {
+    match text.parse::<u32>() {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            eprintln!("bad number");
+            Err(1)
+        }
+    }
+}
+
+#[unconfined]
+fn parse_u64(text: &str) -> Result<u64, u8> {
+    match text.parse::<u64>() {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            eprintln!("bad number");
+            Err(1)
+        }
+    }
+}
+
+#[unconfined]
+fn next_arg(arguments: &mut std::env::Args) -> Result<String, u8> {
+    match arguments.next() {
+        Some(value) => Ok(value),
+        None => {
+            usage();
+            Err(1)
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut arguments = env::args();
+    let _ = arguments.next();
+    let command = match next_arg(&mut arguments) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    let mut ledger = match load() {
+        Ok(ledger) => ledger,
+        Err(code) => return code,
+    };
+    let mut changed = false;
+    let status = match command.as_str() {
+        "open" => {
+            let id = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            match ledger.open(id) {
+                Ok(()) => {
+                    println!("opened {id}");
+                    changed = true;
+                    0
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "deposit" => {
+            let id = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            let amount = match next_arg(&mut arguments).and_then(|text| parse_u64(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            match ledger.deposit(id, amount) {
+                Ok(balance) => {
+                    println!("{balance}");
+                    changed = true;
+                    0
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "withdraw" => {
+            let id = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            let amount = match next_arg(&mut arguments).and_then(|text| parse_u64(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            match ledger.withdraw(id, amount) {
+                Ok(balance) => {
+                    println!("{balance}");
+                    changed = true;
+                    0
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "transfer" => {
+            let from = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            let to = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            let amount = match next_arg(&mut arguments).and_then(|text| parse_u64(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            match ledger.transfer(from, to, amount) {
+                Ok(()) => {
+                    println!("transferred {amount}");
+                    changed = true;
+                    0
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "balance" => {
+            let id = match next_arg(&mut arguments).and_then(|text| parse_u32(text.as_str())) {
+                Ok(value) => value,
+                Err(code) => return code,
+            };
+            match ledger.balance(id) {
+                Ok(balance) => {
+                    println!("{balance}");
+                    0
+                }
+                Err(error) => fail(error),
+            }
+        }
+        "total" => match ledger.total() {
+            Some(total) => {
+                println!("{total}");
+                0
+            }
+            None => {
+                eprintln!("total overflow");
+                1
+            }
+        },
+        "list" => {
+            let mut index = 0;
+            while index < ledger.len() {
+                let account = ledger.account(index);
+                println!("{} {}", account.id, account.balance);
+                index += 1;
+            }
+            0
+        }
+        _ => {
+            usage();
+            1
+        }
+    };
+    if status == 0 && changed {
+        match save(&ledger) {
+            Ok(()) => 0,
+            Err(code) => code,
+        }
+    } else {
+        status
+    }
+}

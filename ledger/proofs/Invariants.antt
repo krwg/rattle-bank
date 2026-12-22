@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Rattle.ledger.crate.given use impl-Ledger-find-given, impl-Ledger-total-given
+from Rattle.ledger.specs use HasId, sum
+from native.List use drop, length, take
+from std.Logic use ¬, ◌×◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Ledger-find {𝓁} : impl-Ledger-find-given {𝓁, _}
+impl-Ledger-find = record {
+  loop-index = λ now.
+    (now.index ≤ length now.self.now.accounts)
+    × (¬ (HasId now.id (take now.index now.self.now.accounts)));
+  loop-index-measure = λ now. length now.self.accounts - now.index;
+}
+
+abbrev pub impl-Ledger-total {𝓁} : impl-Ledger-total-given {𝓁, _}
+impl-Ledger-total = record {
+  loop-index = λ now.
+    (now.index ≤ length now.self.now.accounts)
+    × (now.sum ≡ sum (take now.index now.self.now.accounts))
+    × (now.sum + sum (drop now.index now.self.now.accounts) ≡ sum now.self.now.accounts);
+  loop-index-measure = λ now. length now.self.accounts - now.index;
+}
