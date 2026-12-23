@@ -1,0 +1,562 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lemmas ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ◌^◌
+from Rattle.ledger.specs use
+    Bounded, HasAt, HasId, IdAt, Unique, account, balance_of, credit, debit, put, same_id, sum
+from Rattle.ledger.types use Account
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use
+    drop, drop-eq-get_or-cons, get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same,
+    length, length-set, length-take_of_le, set, set-eq-take-append-cons-drop, set-get_or,
+    set-set, set_of_length-le, take, take-length, take-set, take-suc
+from native.Nat use le_of_suc-le-suc, le_refl, not-suc-le-zero, suc-ne-zero
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub id_eq : (item : Account) (id : ℕ) → same_id item id ≡ true → item.id ≡ id
+id_eq item id same = (eqb-eq-true_iff item.id id).0 same
+
+pub id_same : (item : Account) (id : ℕ) → item.id ≡ id → same_id item id ≡ true
+id_same item id same = (eqb-eq-true_iff item.id id).1 same
+
+pub id_ne : (item : Account) (id : ℕ) → same_id item id ≡ false → item.id ≢ id
+id_ne item id same = (eqb-eq-false_iff item.id id).0 same
+
+pub not_head : (id : ℕ) (head : Account) (rest : List Account)
+    → ¬ (HasId id (head ∷ rest)) → head.id ≢ id
+not_head id head rest missing same = missing (inl same)
+
+pub not_tail : (id : ℕ) (head : Account) (rest : List Account)
+    → ¬ (HasId id (head ∷ rest)) → ¬ (HasId id rest)
+not_tail id head rest missing later = missing (inr later)
+
+some_inj : {A : Type 0} {left right : A} → some left ≡ some right → left ≡ right
+some_inj same = grind_qf only same
+
+none_is_some : {A : Type 0} {item : A} → none ≡ some item → ⊥
+none_is_some same = grind_qf only same
+
+bool_cases : (bit : Bool) → (bit ≡ true) ⊎ (bit ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub balance_none : (id : ℕ) (accounts : List Account)
+    → ¬ (HasId id accounts) → balance_of id accounts ≡ none
+balance_none id [] missing = refl
+balance_none id (head ∷ rest) missing =
+    elim (bool_cases (same_id head id)) [
+      | inl same ↦ absurd (not_head id head rest missing (id_eq head id same))
+      | inr same ↦
+          subst (λ bit. cond bit (some head.balance) (balance_of id rest) ≡ none) (sym same)
+            (balance_none id rest (not_tail id head rest missing))
+    ]
+
+pub id_at_has : (accounts : List Account) (index : ℕ) (id : ℕ)
+    → IdAt accounts index id → HasId id accounts
+id_at_has [] index id found = absurd found
+id_at_has (head ∷ rest) zero id found = inl found
+id_at_has (head ∷ rest) (suc index) id found = inr (id_at_has rest index id found)
+
+pub has_at_id : (accounts : List Account) (index : ℕ) (id : ℕ) (item : Account)
+    → HasAt accounts index item → IdAt accounts index id → item.id ≡ id
+has_at_id accounts index id item found id_at =
+    subst (λ got. elim got [ some seen ↦ seen.id ≡ id | none ↦ ⊥ ]) found id_at
+
+pub match_prefix : (accounts : List Account) (index : ℕ) (id : ℕ) (item : Account)
+    → HasAt accounts index item → item.id ≡ id → IdAt accounts index id
+match_prefix accounts index id item found same =
+    subst (λ got. elim got [ some seen ↦ seen.id ≡ id | none ↦ ⊥ ]) (sym found) same
+
+pub has_at_same : (accounts : List Account) (index : ℕ) (left right : Account)
+    → HasAt accounts index left → HasAt accounts index right → left ≡ right
+has_at_same accounts index left right found_left found_right =
+    some_inj (sym found_left ∙ found_right)
+
+pub index_inside : (accounts : List Account) (index : ℕ) (id : ℕ)
+    → IdAt accounts index id → index < length accounts
+index_inside [] index id found = absurd found
+index_inside (head ∷ rest) zero id found = omega
+index_inside (head ∷ rest) (suc index) id found =
+    omega only (index_inside rest index id found)
+
+zero_le : (n : ℕ) → zero ≤ n
+zero_le n = omega
+
+pub unique_skips : (head : Account) (rest : List Account) (index : ℕ) (id : ℕ)
+    → Unique (head ∷ rest) → IdAt rest index id → head.id ≢ id
+unique_skips head rest index id unique found same =
+    unique.0 (subst (λ key. HasId key rest) (sym same) (id_at_has rest index id found))
+
+balance_skip : (head : Account) (rest : List Account) (id : ℕ)
+    → head.id ≢ id → balance_of id (head ∷ rest) ≡ balance_of id rest
+balance_skip head rest id differs =
+    ap (λ bit. cond bit (some head.balance) (balance_of id rest))
+      ((eqb-eq-false_iff head.id id).1 differs)
+
+pub has_balance_id : (accounts : List Account) (id balance : ℕ)
+    → balance_of id accounts ≡ some balance → HasId id accounts
+has_balance_id [] id balance found = absurd (none_is_some found)
+has_balance_id (head ∷ rest) id balance found =
+    elim (bool_cases (same_id head id)) [
+      | inl same ↦ inl (id_eq head id same)
+      | inr same ↦ inr (has_balance_id rest id balance
+          (sym (balance_skip head rest id (id_ne head id same)) ∙ found))
+    ]
+
+pub found_balance : (accounts : List Account) (index : ℕ) (id : ℕ) (item : Account)
+    → Unique accounts
+    → IdAt accounts index id
+    → HasAt accounts index item
+    → balance_of id accounts ≡ some item.balance
+found_balance [] index id item unique found at = absurd found
+found_balance (head ∷ rest) zero id item unique found at =
+    let same_item = some_inj at in
+    let same_id = has_at_id (head ∷ rest) zero id item at found in
+    let head_id : head.id ≡ id = ap (λ seen. seen.id) same_item ∙ same_id in
+    subst (λ seen. balance_of id (head ∷ rest) ≡ some seen.balance) same_item
+      (ap (λ bit. cond bit (some head.balance) (balance_of id rest)) (id_same head id head_id))
+found_balance (head ∷ rest) (suc index) id item unique found at =
+    balance_skip head rest id (unique_skips head rest index id unique found)
+      ∙ found_balance rest index id item unique.1 found at
+
+pub take_none : (accounts : List Account) (index : ℕ) (id : ℕ)
+    → index ≡ length accounts
+    → ¬ (HasId id (take index accounts))
+    → ¬ (HasId id accounts)
+take_none accounts index id same missing =
+    subst (λ front. ¬ (HasId id front))
+      (ap (λ n. take n accounts) same ∙ take-length accounts)
+      missing
+
+has_append_split : (front : List Account) (item : Account) (id : ℕ)
+    → HasId id (front ++ [ item ]) → item.id ≢ id → HasId id front
+has_append_split [] item id later differs =
+    elim later [
+      | inl same ↦ absurd (differs same)
+      | inr never ↦ absurd never
+    ]
+has_append_split (head ∷ rest) item id later differs =
+    elim later [
+      | inl same ↦ inl same
+      | inr more ↦ inr (has_append_split rest item id more differs)
+    ]
+
+get_or_of_has : (accounts : List Account) (index : ℕ) (item : Account)
+    → index < length accounts → HasAt accounts index item → get_or accounts index item ≡ item
+get_or_of_has accounts index item inside found =
+    some_inj (sym (get_elem?-eq-get_or accounts item inside) ∙ found)
+
+pub skip_prefix : (accounts : List Account) (index : ℕ) (id : ℕ) (item : Account)
+    → index < length accounts
+    → HasAt accounts index item
+    → item.id ≢ id
+    → ¬ (HasId id (take index accounts))
+    → ¬ (HasId id (take (suc index) accounts))
+skip_prefix accounts index id item inside found differs missing later =
+    let grown = take-suc accounts index item inside in
+    let got = get_or_of_has accounts index item inside found in
+    let shifted = subst (HasId id) (grown ∙ ap (λ seen. take index accounts ++ [ seen ]) got) later in
+    missing (has_append_split (take index accounts) item id shifted differs)
+
+pub sum_append : (front back : List Account) → sum (front ++ back) ≡ sum front + sum back
+sum_append [] back = grind_qf
+sum_append (head ∷ rest) back =
+    ap (λ n. head.balance + n) (sum_append rest back) ∙ grind_qf
+
+take_append_drop_accounts : (index : ℕ) (accounts : List Account)
+    → take index accounts ++ drop index accounts ≡ accounts
+take_append_drop_accounts zero accounts = refl
+take_append_drop_accounts (suc index) [] = refl
+take_append_drop_accounts (suc index) (head ∷ rest) =
+    ap (λ tail. head ∷ tail) (take_append_drop_accounts index rest)
+
+pub sum_take_drop : (index : ℕ) (accounts : List Account)
+    → sum (take index accounts) + sum (drop index accounts) ≡ sum accounts
+sum_take_drop index accounts =
+    sym (sum_append (take index accounts) (drop index accounts))
+      ∙ ap sum (take_append_drop_accounts index accounts)
+
+pub sum_step : (accounts : List Account) (index : ℕ) (item : Account)
+    → index < length accounts
+    → HasAt accounts index item
+    → sum (take (suc index) accounts) ≡ sum (take index accounts) + item.balance
+sum_step accounts index item inside found =
+    let grown = take-suc accounts index item inside in
+    let got = get_or_of_has accounts index item inside found in
+    ap sum (grown ∙ ap (λ seen. take index accounts ++ [ seen ]) got)
+      ∙ sum_append (take index accounts) [ item ]
+      ∙ grind_qf
+
+pub drop_step : (accounts : List Account) (index : ℕ) (item : Account)
+    → index < length accounts
+    → HasAt accounts index item
+    → sum (drop index accounts) ≡ item.balance + sum (drop (suc index) accounts)
+drop_step accounts index item inside found =
+    let before = sum_take_drop index accounts in
+    let after = sum_take_drop (suc index) accounts in
+    let stepped = sum_step accounts index item inside found in
+    grind only (before, after, stepped)
+
+has_snoc : (accounts : List Account) (id balance key : ℕ)
+    → HasId key (accounts ++ [ account id balance ]) → HasId key accounts ⊎ (id ≡ key)
+has_snoc [] id balance key later =
+    elim later [
+      | inl same ↦ inr same
+      | inr never ↦ absurd never
+    ]
+has_snoc (head ∷ rest) id balance key later =
+    elim later [
+      | inl same ↦ inl (inl same)
+      | inr more ↦
+          elim (has_snoc rest id balance key more) [
+            | inl in_rest ↦ inl (inr in_rest)
+            | inr same ↦ inr same
+          ]
+    ]
+
+has_snoc_head : (head : Account) (rest : List Account) (id balance : ℕ)
+    → HasId head.id (rest ++ [ account id balance ]) → HasId head.id (head ∷ rest)
+has_snoc_head head rest id balance later =
+    elim (has_snoc rest id balance head.id later) [
+      | inl in_rest ↦ inr in_rest
+      | inr same ↦ inl refl
+    ]
+
+pub unique_snoc : (accounts : List Account) (id balance : ℕ)
+    → Unique accounts → ¬ (HasId id accounts) → Unique (accounts ++ [ account id balance ])
+unique_snoc [] id balance unique missing = (missing, tt)
+unique_snoc (head ∷ rest) id balance unique missing =
+    ((λ later. elim (has_snoc rest id balance head.id later) [
+        | inl in_rest ↦ unique.0 in_rest
+        | inr same ↦ missing (inl (sym same))
+      ]),
+      unique_snoc rest id balance unique.1 (λ later. missing (inr later)))
+
+pub put_is_set : (accounts : List Account) (index : ℕ) (value : Account)
+    → put accounts index value ≡ set accounts index value
+put_is_set [] index value = refl
+put_is_set (head ∷ rest) zero value =
+    ap (λ bit. cond bit (value ∷ rest) (head ∷ put rest (zero - 1) value))
+      ((eqb-eq-true_iff zero zero).1 refl)
+put_is_set (head ∷ rest) (suc index) value =
+    ap (λ bit. cond bit (value ∷ rest) (head ∷ put rest (suc index - 1) value))
+      ((eqb-eq-false_iff (suc index) zero).1 (suc-ne-zero index))
+      ∙ ap (λ n. head ∷ put rest n value) (grind only index)
+      ∙ ap (λ tail. head ∷ tail) (put_is_set rest index value)
+
+has_set_back : (accounts : List Account) (index : ℕ) (old : Account) (balance key : ℕ)
+    → HasAt accounts index old
+    → HasId key (set accounts index (account old.id balance))
+    → HasId key accounts
+has_set_back [] index old balance key found later = absurd (none_is_some found)
+has_set_back (head ∷ rest) zero old balance key found later =
+    let same = some_inj found in
+    elim later [
+      | inl hit ↦
+          let opened : (account old.id balance).id ≡ old.id = refl in
+          inl (ap (λ item. item.id) same ∙ sym opened ∙ hit)
+      | inr more ↦ inr more
+    ]
+has_set_back (head ∷ rest) (suc index) old balance key found later =
+    elim later [
+      | inl hit ↦ inl hit
+      | inr more ↦ inr (has_set_back rest index old balance key found more)
+    ]
+
+head_still_missing : (head : Account) (rest : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → Unique (head ∷ rest) → HasAt rest index old
+    → ¬ (HasId head.id (set rest index (account old.id balance)))
+head_still_missing head rest index old balance unique found later =
+    unique.0 (has_set_back rest index old balance head.id found later)
+
+unique_set : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → Unique accounts
+    → index < length accounts
+    → HasAt accounts index old
+    → Unique (set accounts index (account old.id balance))
+unique_set [] index old balance unique inside found = absurd (not-suc-le-zero inside)
+unique_set (head ∷ rest) zero old balance unique inside found =
+    subst (λ item. Unique (account item.id balance ∷ rest)) (some_inj found) unique
+unique_set (head ∷ rest) (suc index) old balance unique inside found =
+    (head_still_missing head rest index old balance unique found,
+      unique_set rest index old balance unique.1 (le_of_suc-le-suc inside) found)
+
+pub unique_put : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → Unique accounts
+    → index < length accounts
+    → HasAt accounts index old
+    → Unique (put accounts index (account old.id balance))
+unique_put accounts index old balance unique inside found =
+    subst Unique (sym (put_is_set accounts index (account old.id balance)))
+      (unique_set accounts index old balance unique inside found)
+
+set_take_self : (front : List Account) (index : ℕ) (value : Account)
+    → length front ≡ index → set front index value ≡ front
+set_take_self front index value same =
+    set_of_length-le front index value (subst (λ n. n ≤ index) (sym same) (le_refl index))
+
+take_set_before : (accounts : List Account) (index : ℕ) (value : Account)
+    → index < length accounts
+    → take index (set accounts index value) ≡ take index accounts
+take_set_before accounts index value inside =
+    take-set index accounts index value
+      ∙ set_take_self (take index accounts) index value
+          (length-take_of_le index accounts (omega only inside))
+
+drop_set_here : (accounts : List Account) (index : ℕ) (value : Account)
+    → index < length accounts
+    → drop index (set accounts index value) ≡ value ∷ drop (suc index) accounts
+drop_set_here [] index value inside = absurd (not-suc-le-zero inside)
+drop_set_here (head ∷ rest) zero value inside = refl
+drop_set_here (head ∷ rest) (suc index) value inside =
+    drop_set_here rest index value (le_of_suc-le-suc inside)
+
+drop_here : (accounts : List Account) (index : ℕ) (old : Account)
+    → index < length accounts → HasAt accounts index old
+    → drop index accounts ≡ old ∷ drop (suc index) accounts
+drop_here accounts index old inside found =
+    drop-eq-get_or-cons accounts index old inside
+      ∙ ap (λ item. item ∷ drop (suc index) accounts) (get_or_of_has accounts index old inside found)
+
+pub set_sum : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → index < length accounts
+    → HasAt accounts index old
+    → sum (set accounts index (account old.id balance)) + old.balance ≡ sum accounts + balance
+set_sum accounts index old balance inside found =
+    let before = sum_take_drop index accounts in
+    let after = sum_take_drop index (set accounts index (account old.id balance)) in
+    let kept = take_set_before accounts index (account old.id balance) inside in
+    let changed = drop_set_here accounts index (account old.id balance) inside in
+    let old_drop = drop_here accounts index old inside found in
+    grind only (before, after, kept, changed, old_drop)
+
+pub put_sum : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → index < length accounts → HasAt accounts index old
+    → sum (put accounts index (account old.id balance)) + old.balance ≡ sum accounts + balance
+put_sum accounts index old balance inside found =
+    subst (λ items. sum items + old.balance ≡ sum accounts + balance)
+      (sym (put_is_set accounts index (account old.id balance)))
+      (set_sum accounts index old balance inside found)
+
+credit_set : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts → IdAt accounts index id → HasAt accounts index old
+    → credit id amount accounts ≡ set accounts index (account old.id (old.balance + amount))
+credit_set [] index id amount old unique found_id found = absurd (none_is_some found)
+credit_set (head ∷ rest) zero id amount old unique found_id found =
+    let same = some_inj found in
+    let id_is = has_at_id (head ∷ rest) zero id old found found_id in
+    let head_id : head.id ≡ id = ap (λ item. item.id) same ∙ id_is in
+    subst (λ item. credit id amount (head ∷ rest)
+        ≡ set (head ∷ rest) zero (account item.id (item.balance + amount)))
+      same
+      (ap (λ bit. cond bit (account head.id (head.balance + amount) ∷ rest) (head ∷ credit id amount rest))
+        (id_same head id head_id))
+credit_set (head ∷ rest) (suc index) id amount old unique found_id found =
+    ap (λ bit. cond bit (account head.id (head.balance + amount) ∷ rest) (head ∷ credit id amount rest))
+      ((eqb-eq-false_iff head.id id).1 (unique_skips head rest index id unique found_id))
+      ∙ ap (λ tail. head ∷ tail) (credit_set rest index id amount old unique.1 found_id found)
+
+debit_set : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts → IdAt accounts index id → HasAt accounts index old
+    → debit id amount accounts ≡ set accounts index (account old.id (old.balance - amount))
+debit_set [] index id amount old unique found_id found = absurd (none_is_some found)
+debit_set (head ∷ rest) zero id amount old unique found_id found =
+    let same = some_inj found in
+    let id_is = has_at_id (head ∷ rest) zero id old found found_id in
+    let head_id : head.id ≡ id = ap (λ item. item.id) same ∙ id_is in
+    subst (λ item. debit id amount (head ∷ rest)
+        ≡ set (head ∷ rest) zero (account item.id (item.balance - amount)))
+      same
+      (ap (λ bit. cond bit (account head.id (head.balance - amount) ∷ rest) (head ∷ debit id amount rest))
+        (id_same head id head_id))
+debit_set (head ∷ rest) (suc index) id amount old unique found_id found =
+    ap (λ bit. cond bit (account head.id (head.balance - amount) ∷ rest) (head ∷ debit id amount rest))
+      ((eqb-eq-false_iff head.id id).1 (unique_skips head rest index id unique found_id))
+      ∙ ap (λ tail. head ∷ tail) (debit_set rest index id amount old unique.1 found_id found)
+
+pub credit_unique_put : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts → IdAt accounts index id → HasAt accounts index old
+    → credit id amount accounts ≡ put accounts index (account old.id (old.balance + amount))
+credit_unique_put accounts index id amount old unique found_id found =
+    credit_set accounts index id amount old unique found_id found
+      ∙ sym (put_is_set accounts index (account old.id (old.balance + amount)))
+
+pub debit_unique_put : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts → IdAt accounts index id → HasAt accounts index old
+    → debit id amount accounts ≡ put accounts index (account old.id (old.balance - amount))
+debit_unique_put accounts index id amount old unique found_id found =
+    debit_set accounts index id amount old unique found_id found
+      ∙ sym (put_is_set accounts index (account old.id (old.balance - amount)))
+
+pub unchanged_credit : (accounts : List Account) (id amount : ℕ)
+    → ¬ (HasId id accounts) → credit id amount accounts ≡ accounts
+unchanged_credit [] id amount missing = refl
+unchanged_credit (head ∷ rest) id amount missing =
+    ap (λ bit. cond bit (account head.id (head.balance + amount) ∷ rest) (head ∷ credit id amount rest))
+      ((eqb-eq-false_iff head.id id).1 (not_head id head rest missing))
+      ∙ ap (λ tail. head ∷ tail) (unchanged_credit rest id amount (not_tail id head rest missing))
+
+pub unchanged_debit : (accounts : List Account) (id amount : ℕ)
+    → ¬ (HasId id accounts) → debit id amount accounts ≡ accounts
+unchanged_debit [] id amount missing = refl
+unchanged_debit (head ∷ rest) id amount missing =
+    ap (λ bit. cond bit (account head.id (head.balance - amount) ∷ rest) (head ∷ debit id amount rest))
+      ((eqb-eq-false_iff head.id id).1 (not_head id head rest missing))
+      ∙ ap (λ tail. head ∷ tail) (unchanged_debit rest id amount (not_tail id head rest missing))
+
+present_tail : (head : Account) (rest : List Account) (id : ℕ)
+    → HasId id (head ∷ rest) → head.id ≢ id → HasId id rest
+present_tail head rest id present differs =
+    elim present [
+      | inl same ↦ absurd (differs same)
+      | inr later ↦ later
+    ]
+
+pub find_id : (accounts : List Account) (id : ℕ)
+    → HasId id accounts → (index : ℕ) × IdAt accounts index id
+find_id [] id present = absurd present
+find_id (head ∷ rest) id present =
+    elim (bool_cases (same_id head id)) [
+      | inl same ↦ (zero, id_eq head id same)
+      | inr same ↦
+          let (index, found) = find_id rest id (present_tail head rest id present (id_ne head id same)) in
+          (suc index, found)
+    ]
+
+pub has_at_of_index : (accounts : List Account) (index : ℕ) (id : ℕ)
+    → IdAt accounts index id → (item : Account) × HasAt accounts index item
+has_at_of_index [] index id found = absurd found
+has_at_of_index (head ∷ rest) zero id found = (head, refl)
+has_at_of_index (head ∷ rest) (suc index) id found = has_at_of_index rest index id found
+
+pub sum_credit : (accounts : List Account) (id amount : ℕ)
+    → Unique accounts → HasId id accounts
+    → sum (credit id amount accounts) ≡ sum accounts + amount
+sum_credit accounts id amount unique present =
+    let (index, found_id) = find_id accounts id present in
+    let (old, found) = has_at_of_index accounts index id found_id in
+    let rewritten = credit_unique_put accounts index id amount old unique found_id found in
+    let summed = put_sum accounts index old (old.balance + amount) (index_inside accounts index id found_id) found in
+    grind only (rewritten, summed)
+
+pub sum_debit : (accounts : List Account) (id amount : ℕ) (index : ℕ) (old : Account)
+    → Unique accounts
+    → IdAt accounts index id
+    → HasAt accounts index old
+    → amount ≤ old.balance
+    → sum (debit id amount accounts) + amount ≡ sum accounts
+sum_debit accounts id amount index old unique found_id found enough =
+    let rewritten = debit_unique_put accounts index id amount old unique found_id found in
+    let summed = put_sum accounts index old (old.balance - amount) (index_inside accounts index id found_id) found in
+    grind only (rewritten, summed, enough)
+
+length_set_accounts : (accounts : List Account) (index : ℕ) (value : Account)
+    → length (set accounts index value) ≡ length accounts
+length_set_accounts accounts index value = length-set accounts index value
+
+from_set_same : (accounts : List Account) (index : ℕ) (value : Account)
+    → index < length accounts → get_or (set accounts index value) index value ≡ value
+from_set_same accounts index value inside = get_or-set_same accounts index value value inside
+
+set_keeps_at : (accounts : List Account) (index : ℕ) (value : Account)
+    → index < length accounts → HasAt (set accounts index value) index value
+set_keeps_at accounts index value inside =
+    get_elem?-eq-get_or (set accounts index value) value
+      (subst (λ n. index < n) (sym (length_set_accounts accounts index value)) inside)
+      ∙ ap some (from_set_same accounts index value inside)
+
+set_keeps_id : (accounts : List Account) (index : ℕ) (id : ℕ) (old : Account) (balance : ℕ)
+    → index < length accounts → HasAt accounts index old → IdAt accounts index id
+    → IdAt (set accounts index (account old.id balance)) index id
+set_keeps_id accounts index id old balance inside found found_id =
+    match_prefix (set accounts index (account old.id balance)) index id (account old.id balance)
+      (set_keeps_at accounts index (account old.id balance) inside)
+      (has_at_id accounts index id old found found_id)
+
+set_restore : (accounts : List Account) (index : ℕ) (old : Account)
+    → index < length accounts → HasAt accounts index old → set accounts index old ≡ accounts
+set_restore accounts index old inside found =
+    ap (λ item. set accounts index item) (sym (get_or_of_has accounts index old inside found))
+      ∙ set-get_or accounts index old
+
+credit_after_debit : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts
+    → IdAt accounts index id
+    → HasAt accounts index old
+    → amount ≤ old.balance
+    → old.balance - amount + amount ≡ old.balance
+    → credit id amount (set accounts index (account old.id (old.balance - amount))) ≡ accounts
+credit_after_debit accounts index id amount old unique found_id found enough back =
+    let lowered = account old.id (old.balance - amount) in
+    let still_unique = unique_set accounts index old (old.balance - amount) unique
+        (index_inside accounts index id found_id) found in
+    let still_at = set_keeps_at accounts index lowered (index_inside accounts index id found_id) in
+    let still_id = set_keeps_id accounts index id old (old.balance - amount)
+        (index_inside accounts index id found_id) found found_id in
+    let credited = credit_set (set accounts index lowered) index id amount lowered still_unique still_id still_at in
+    credited
+      ∙ ap (λ value. set (set accounts index lowered) index value) (ap (account old.id) back)
+      ∙ set-set accounts index (account old.id (old.balance - amount)) old
+      ∙ set_restore accounts index old (index_inside accounts index id found_id) found
+
+pub bounded_at : (accounts : List Account) (index : ℕ) (item : Account)
+    → Bounded accounts → HasAt accounts index item → item.balance < 2 ^ 64
+bounded_at [] index item bounded found = absurd (none_is_some found)
+bounded_at (head ∷ rest) zero item bounded found =
+    subst (λ seen. seen.balance < 2 ^ 64) (some_inj found) bounded.0
+bounded_at (head ∷ rest) (suc index) item bounded found =
+    bounded_at rest index item bounded.1 found
+
+pub bounded_snoc : (accounts : List Account) (id balance : ℕ)
+    → Bounded accounts → balance < 2 ^ 64 → Bounded (accounts ++ [ account id balance ])
+bounded_snoc [] id balance bounded fits = (fits, tt)
+bounded_snoc (head ∷ rest) id balance bounded fits =
+    (bounded.0, bounded_snoc rest id balance bounded.1 fits)
+
+bounded_set : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → Bounded accounts → HasAt accounts index old → balance < 2 ^ 64
+    → Bounded (set accounts index (account old.id balance))
+bounded_set [] index old balance bounded found fits = absurd (none_is_some found)
+bounded_set (head ∷ rest) zero old balance bounded found fits = (fits, bounded.1)
+bounded_set (head ∷ rest) (suc index) old balance bounded found fits =
+    (bounded.0, bounded_set rest index old balance bounded.1 found fits)
+
+pub bounded_put : (accounts : List Account) (index : ℕ) (old : Account) (balance : ℕ)
+    → Bounded accounts → HasAt accounts index old → balance < 2 ^ 64
+    → Bounded (put accounts index (account old.id balance))
+bounded_put accounts index old balance bounded found fits =
+    subst Bounded (sym (put_is_set accounts index (account old.id balance)))
+      (bounded_set accounts index old balance bounded found fits)
+
+pub debit_then_credit : (accounts : List Account) (id amount : ℕ) (index : ℕ) (old : Account)
+    → Unique accounts
+    → IdAt accounts index id
+    → HasAt accounts index old
+    → amount ≤ old.balance
+    → credit id amount (debit id amount accounts) ≡ accounts
+debit_then_credit accounts id amount index old unique found_id found enough =
+    let debited = debit_set accounts index id amount old unique found_id found in
+    let back : old.balance - amount + amount ≡ old.balance = grind only (enough) in
+    subst (λ items. credit id amount items ≡ accounts) (sym debited)
+      (credit_after_debit accounts index id amount old unique found_id found enough back)
+
+pub balance_after_debit : (accounts : List Account) (index : ℕ) (id amount : ℕ) (old : Account)
+    → Unique accounts
+    → IdAt accounts index id
+    → HasAt accounts index old
+    → amount ≤ old.balance
+    → balance_of id (debit id amount accounts) ≡ some (old.balance - amount)
+balance_after_debit accounts index id amount old unique found_id found enough =
+    let debited = debit_set accounts index id amount old unique found_id found in
+    let lowered = account old.id (old.balance - amount) in
+    let inside = index_inside accounts index id found_id in
+    let still_unique = unique_set accounts index old (old.balance - amount) unique inside found in
+    let still_at = set_keeps_at accounts index lowered inside in
+    let still_id = set_keeps_id accounts index id old (old.balance - amount) inside found found_id in
+    subst (λ items. balance_of id items ≡ some (old.balance - amount)) (sym debited)
+      (found_balance (set accounts index lowered) index id lowered still_unique still_id still_at)

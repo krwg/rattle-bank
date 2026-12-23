@@ -1,1 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lemmas
+pub mod Answers
+
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.ledger.crate.proofs.Answers use *

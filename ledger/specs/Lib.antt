@@ -1,10 +1,10 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from Rattle.ledger.types use Account
 from native.Bool use eqb
-from native.List use List, get_elem?, length
-from std.Bool use cond
-from std.List use [], ◌++◌, ◌∷◌
-from std.Logic use ⊤, ⊥, ¬, ◌⊎◌, ◌×◌
+from native.List use get_elem?, length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -16,8 +16,12 @@ HasId _ [] = ⊥
 HasId id (account ∷ rest) = (account.id ≡ id) ⊎ HasId id rest
 
 abbrev pub Unique : List Account → Type 0
-Unique [] = ⊤
+Unique [] = Unit {0}
 Unique (account ∷ rest) = (¬ (HasId account.id rest)) × Unique rest
+
+abbrev pub Bounded : List Account → Type 0
+Bounded [] = Unit {0}
+Bounded (account ∷ rest) = (account.balance < 2 ^ 64) × Bounded rest
 
 abbrev pub sum : List Account → ℕ
 sum [] = 0

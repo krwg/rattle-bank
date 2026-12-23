@@ -19,6 +19,7 @@ pub enum LedgerError {
 pub struct Ledger {
     accounts: Vec<Account>,
     ghost unique: { specs.Unique accounts },
+    ghost bounded: { specs.Bounded accounts },
 }
 
 impl Ledger {
@@ -166,11 +167,17 @@ impl Ledger {
                     specs.HasBalance self.old.accounts id (value - amount)
                     × (self.new.accounts ≡ specs.credit id amount self.old.accounts)
                     × (specs.sum self.new.accounts ≡ specs.sum self.old.accounts + amount)
-              | Err LedgerError::Missing missing ↦
-                    (missing ≡ id) × (self.new.accounts ≡ self.old.accounts) × ¬ (specs.HasId id self.old.accounts)
-              | Err LedgerError::Overflow ↦
+              | Err error ↦
                     (self.new.accounts ≡ self.old.accounts)
-              | Err _ ↦ self.new.accounts ≡ self.old.accounts
+                    × elim error [
+                        types.Missing missing ↦ (missing ≡ id) × ¬ (specs.HasId id self.old.accounts)
+                      | types.Overflow ↦
+                            elim (specs.balance_of id self.old.accounts) [
+                              | Some balance ↦ 2 ^ 64 ≤ balance + amount
+                              | None ↦ ⊥
+                            ]
+                      | _ ↦ ⊥
+                    ]
             ]
         }
     {
@@ -197,14 +204,16 @@ impl Ledger {
                     specs.HasBalance self.old.accounts id (value + amount)
                     × (self.new.accounts ≡ specs.debit id amount self.old.accounts)
                     × (specs.sum self.new.accounts + amount ≡ specs.sum self.old.accounts)
-              | Err LedgerError::Missing missing ↦
-                    (missing ≡ id) × (self.new.accounts ≡ self.old.accounts) × ¬ (specs.HasId id self.old.accounts)
-              | Err LedgerError::Insufficient { needed, available } ↦
-                    (needed ≡ amount)
-                    × specs.HasBalance self.old.accounts id available
-                    × (available < amount)
-                    × (self.new.accounts ≡ self.old.accounts)
-              | Err _ ↦ self.new.accounts ≡ self.old.accounts
+              | Err error ↦
+                    (self.new.accounts ≡ self.old.accounts)
+                    × elim error [
+                        types.Missing missing ↦ (missing ≡ id) × ¬ (specs.HasId id self.old.accounts)
+                      | types.Insufficient needed available ↦
+                            (needed ≡ amount)
+                            × specs.HasBalance self.old.accounts id available
+                            × (available < amount)
+                      | _ ↦ ⊥
+                    ]
             ]
         }
     {
@@ -242,8 +251,10 @@ impl Ledger {
             Ok(_) => match self.deposit(to, amount) {
                 Ok(_) => Ok(()),
                 Err(error) => {
-                    let _ = self.deposit(from, amount);
-                    Err(error)
+                    match self.deposit(from, amount) {
+                        Ok(_) => Err(error),
+                        Err(_) => Err(error),
+                    }
                 }
             },
         }

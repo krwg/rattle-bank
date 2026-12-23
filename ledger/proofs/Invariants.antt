@@ -5,7 +5,6 @@ from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from Rattle.ledger.crate.given use impl-Ledger-find-given, impl-Ledger-total-given
 from Rattle.ledger.specs use HasId, sum
 from native.List use drop, length, take
-from std.Logic use ¬, ◌×◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Ledger-find {𝓁} : impl-Ledger-find-given {𝓁, _}

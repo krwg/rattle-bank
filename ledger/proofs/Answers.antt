@@ -1,0 +1,704 @@
+from RattleGenerated.Prelude use Err, List, None, Ok, Some, ThisTarget, [], ◌++◌, ◌∷◌
+mod Answers ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.ledger.crate.needs use
+    impl-Ledger-account-needs, impl-Ledger-balance-needs, impl-Ledger-deposit-needs,
+    impl-Ledger-find-needs, impl-Ledger-len-needs, impl-Ledger-new-needs, impl-Ledger-open-needs,
+    impl-Ledger-restore-needs, impl-Ledger-set_balance-needs, impl-Ledger-snapshot-needs,
+    impl-Ledger-total-needs, impl-Ledger-transfer-needs, impl-Ledger-withdraw-needs
+from Rattle.ledger.crate.proofs.Lemmas use
+    balance_after_debit, balance_none, bounded_at, bounded_put, bounded_snoc, credit_unique_put,
+    debit_then_credit, debit_unique_put, drop_step, find_id, found_balance, has_at_id,
+    has_at_of_index, has_at_same, has_balance_id, id_at_has, index_inside, match_prefix, put_is_set,
+    put_sum, skip_prefix, sum_credit, sum_debit, sum_step, sum_take_drop, take_none, unique_put,
+    unique_snoc
+from Rattle.ledger.specs use
+    Bounded, HasAt, HasBalance, HasId, IdAt, Unique, account, balance_of, credit, debit, moved, put,
+    sum
+from Rattle.ledger.types use
+    Account, Exists, Insufficient, LedgerError, Missing, Overflow, SameAccount
+from native.List use drop, length, set, take, take-length
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+seen_some : {accounts : List Account} {id index : ℕ} {result : _}
+    → result ≡ Some index
+    → (elim result [
+          | Some found ↦ (found < length accounts) × IdAt accounts found id
+          | None ↦ ¬ (HasId id accounts)
+        ])
+    → (index < length accounts) × IdAt accounts index id
+seen_some {accounts} {id} {index} {result} same ensured =
+    subst (λ got. elim got [
+        | Some found ↦ (found < length accounts) × IdAt accounts found id
+        | None ↦ ¬ (HasId id accounts)
+      ]) same ensured
+
+seen_none : {accounts : List Account} {id : ℕ} {result : _}
+    → result ≡ None
+    → (elim result [
+          | Some found ↦ (found < length accounts) × IdAt accounts found id
+          | None ↦ ¬ (HasId id accounts)
+        ])
+    → ¬ (HasId id accounts)
+seen_none {accounts} {id} {result} same ensured =
+    subst (λ got. elim got [
+        | Some found ↦ (found < length accounts) × IdAt accounts found id
+        | None ↦ ¬ (HasId id accounts)
+      ]) same ensured
+
+pub impl-Ledger-new {𝓁} : impl-Ledger-new-needs {𝓁}
+impl-Ledger-new = record {
+  invariant_of-result = λ known. record {
+    unique = subst Unique (sym known.new.ensures.value) tt;
+    bounded = subst Bounded (sym known.new.ensures.value) tt;
+  };
+  returns = λ known. known.new.ensures.value;
+}
+
+pub impl-Ledger-len {𝓁} : impl-Ledger-len-needs {𝓁}
+impl-Ledger-len = record {
+  returns = λ known. known.len.ensures.value;
+}
+
+pub impl-Ledger-account {𝓁} : impl-Ledger-account-needs {𝓁}
+impl-Ledger-account = record {
+  at-requires = λ known. known.requires;
+  returns = λ known. known.at.ensures.value;
+}
+
+pub impl-Ledger-snapshot {𝓁} : impl-Ledger-snapshot-needs {𝓁}
+impl-Ledger-snapshot = record {
+  returns = λ known.
+      equal_clones known.args.self.now.accounts known.clone.result known.clone.ensures.value;
+}
+
+pub impl-Ledger-find {𝓁} : impl-Ledger-find-needs {𝓁}
+impl-Ledger-find = record {
+  loop-index-init = λ known. (omega, λ never. never);
+  at-requires = λ known.
+      subst (λ n. known.loop-index.index < n) known.len.ensures.value known.loop-index-test.is;
+  returns-then-id-id = λ known.
+      (subst (λ n. known.loop-index.index < n) known.len.ensures.value known.loop-index-test.is,
+        match_prefix known.args.self.now.accounts known.loop-index.index known.args.id
+          known.at.result.now known.at.ensures.value known.if-id-id.is);
+  overflow_add-index = λ known.
+      grind only (known.loop-index-test.is, known.len.ensures.value, known.len.range,
+        known.ranges-loop-index.index, known.target-width);
+  loop-index-preserved = λ known.
+      let inside = subst (λ n. known.loop-index.index < n) known.len.ensures.value
+          known.loop-index-test.is in
+      (omega only (known.loop-index.invariant.0, known.index.is, known.loop-index-test.is,
+          known.len.ensures.value),
+        let stepped : known.index.result ≡ suc known.loop-index.index =
+            grind only (known.index.is) in
+        subst (λ n. ¬ (HasId known.args.id (take n known.args.self.now.accounts))) (sym stepped)
+          (skip_prefix known.args.self.now.accounts known.loop-index.index known.args.id
+            known.at.result.now inside known.at.ensures.value known.if-id-id.is
+            known.loop-index.invariant.1));
+  loop-index-smaller = λ known.
+      omega only (known.index.is, known.loop-index-test.is, known.len.ensures.value,
+        known.loop-index.invariant.0);
+  returns = λ known.
+      take_none known.args.self.now.accounts known.loop-index.index known.args.id
+        (grind only (known.loop-index-test.is, known.loop-index.invariant.0, known.len.ensures.value))
+        known.loop-index.invariant.1;
+}
+
+pub impl-Ledger-balance {𝓁} : impl-Ledger-balance-needs {𝓁}
+impl-Ledger-balance = record {
+  at-requires = λ known. (seen_some known.in-Some.is known.find.ensures.value).0;
+  returns = λ known. elim known.match-find.branch [
+    | inl way ↦
+        let hit = seen_some way.in-Some.is known.find.ensures.value in
+        subst (λ result. elim result [
+            | Ok value ↦ balance_of known.args.id known.args.self.now.accounts ≡ some value
+            | Err _ ↦ ¬ (HasId known.args.id known.args.self.now.accounts)
+          ]) (sym way.value-is)
+          (found_balance known.args.self.now.accounts way.in-Some.field-0 known.args.id
+            way.at.result.now known.ranges.self-invariant.unique hit.1 way.at.ensures.value)
+    | inr way ↦
+        subst (λ result. elim result [
+            | Ok value ↦ balance_of known.args.id known.args.self.now.accounts ≡ some value
+            | Err _ ↦ ¬ (HasId known.args.id known.args.self.now.accounts)
+          ]) (sym way.value-is)
+          (seen_none way.in-None.is known.find.ensures.value)
+  ];
+}
+
+pub impl-Ledger-total {𝓁} : impl-Ledger-total-needs {𝓁}
+impl-Ledger-total = record {
+  loop-index-init = λ known. (omega, refl, grind_qf);
+  at-requires = λ known.
+      subst (λ n. known.loop-index.index < n) known.len.ensures.value known.loop-index-test.is;
+  cast-balance = λ known. grind only (known.at.range-balance);
+  returns-in-None = λ known.
+      let inside = subst (λ n. known.loop-index.index < n) known.len.ensures.value
+          known.loop-index-test.is in
+      let dropped = drop_step known.args.self.now.accounts known.loop-index.index known.at.result.now
+          inside known.at.ensures.value in
+      let whole = sum_take_drop known.loop-index.index known.args.self.now.accounts in
+      let failed : ¬ (known.loop-index.sum + known.balance.result < 2 ^ 128) =
+          grind only (known.checked_add.ensures.value, known.in-None.is) in
+      grind only (failed, known.loop-index.invariant.2, known.balance.is, dropped, whole);
+  overflow_add-index = λ known.
+      grind only (known.loop-index-test.is, known.len.ensures.value, known.len.range, known.target-width);
+  loop-index-preserved = λ known.
+      let inside = subst (λ n. known.loop-index.index < n) known.len.ensures.value
+          known.loop-index-test.is in
+      let stepped = sum_step known.args.self.now.accounts known.loop-index.index known.at.result.now
+          inside known.at.ensures.value in
+      let dropped = drop_step known.args.self.now.accounts known.loop-index.index known.at.result.now
+          inside known.at.ensures.value in
+      (omega only (known.loop-index.invariant.0, known.index.is, known.loop-index-test.is,
+          known.len.ensures.value),
+        grind only (known.in-Some.is, known.checked_add.ensures.value, known.balance.is,
+          known.loop-index.invariant.1, known.index.is, stepped),
+        grind only (known.in-Some.is, known.checked_add.ensures.value, known.balance.is,
+          known.loop-index.invariant.2, known.index.is, dropped));
+  loop-index-smaller = λ known.
+      omega only (known.index.is, known.loop-index-test.is, known.len.ensures.value,
+        known.loop-index.invariant.0);
+  returns = λ known.
+      let same : known.loop-index.index ≡ length known.args.self.now.accounts =
+          grind only (known.loop-index-test.is, known.loop-index.invariant.0, known.len.ensures.value) in
+      subst (λ front. known.loop-index.sum ≡ sum front)
+        (ap (λ n. take n known.args.self.now.accounts) same ∙ take-length known.args.self.now.accounts)
+        known.loop-index.invariant.1;
+}
+
+pub impl-Ledger-open {𝓁} : impl-Ledger-open-needs {𝓁}
+impl-Ledger-open = record {
+  invariant_of-self = λ known. elim known.match-find.branch [
+    | inl way ↦
+        record {
+          unique = subst Unique (sym way.self-accounts-is) known.ranges.self-invariant.unique;
+          bounded = subst Bounded (sym way.self-accounts-is) known.ranges.self-invariant.bounded;
+        }
+    | inr way ↦
+        record {
+          unique = subst Unique (sym (way.self-accounts-is ∙ way.push.ensures.value))
+            (unique_snoc known.args.self.old.accounts known.args.id 0
+              known.ranges.self-invariant.unique
+              (seen_none way.in-None.is known.find.ensures.value));
+          bounded = subst Bounded (sym (way.self-accounts-is ∙ way.push.ensures.value))
+            (bounded_snoc known.args.self.old.accounts known.args.id 0
+              known.ranges.self-invariant.bounded omega);
+        }
+  ];
+  returns = λ known. elim known.match-find.branch [
+    | inl way ↦
+        subst (λ result. elim result [
+            | Ok _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts ++ [ account known.args.id 0 ]
+            | Err _ ↦ (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                × HasId known.args.id known.args.self.old.accounts
+          ]) (sym way.value-is)
+          (ap (λ ledger. ledger.accounts) known.end-self ∙ way.self-accounts-is,
+            id_at_has known.args.self.old.accounts way.in-Some.field-0 known.args.id
+              (seen_some way.in-Some.is known.find.ensures.value).1)
+    | inr way ↦
+        subst (λ result. elim result [
+            | Ok _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts ++ [ account known.args.id 0 ]
+            | Err _ ↦ (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                × HasId known.args.id known.args.self.old.accounts
+          ]) (sym way.value-is)
+          (ap (λ ledger. ledger.accounts) known.end-self ∙ way.self-accounts-is ∙ way.push.ensures.value)
+  ];
+}
+
+pub impl-Ledger-restore {𝓁} : impl-Ledger-restore-needs {𝓁}
+impl-Ledger-restore = record {
+  invariant_of-self = λ known. elim known.match-find.branch [
+    | inl way ↦
+        record {
+          unique = subst Unique (sym way.self-accounts-is) known.ranges.self-invariant.unique;
+          bounded = subst Bounded (sym way.self-accounts-is) known.ranges.self-invariant.bounded;
+        }
+    | inr way ↦
+        record {
+          unique = subst Unique (sym (way.self-accounts-is ∙ way.push.ensures.value))
+            (unique_snoc known.args.self.old.accounts known.args.id known.args.balance
+              known.ranges.self-invariant.unique
+              (seen_none way.in-None.is known.find.ensures.value));
+          bounded = subst Bounded (sym (way.self-accounts-is ∙ way.push.ensures.value))
+            (bounded_snoc known.args.self.old.accounts known.args.id known.args.balance
+              known.ranges.self-invariant.bounded known.ranges.balance);
+        }
+  ];
+  returns = λ known. elim known.match-find.branch [
+    | inl way ↦
+        subst (λ result. elim result [
+            | Ok _ ↦ known.args.self.new.accounts
+                ≡ known.args.self.old.accounts ++ [ account known.args.id known.args.balance ]
+            | Err _ ↦ (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                × HasId known.args.id known.args.self.old.accounts
+          ]) (sym way.value-is)
+          (ap (λ ledger. ledger.accounts) known.end-self ∙ way.self-accounts-is,
+            id_at_has known.args.self.old.accounts way.in-Some.field-0 known.args.id
+              (seen_some way.in-Some.is known.find.ensures.value).1)
+    | inr way ↦
+        subst (λ result. elim result [
+            | Ok _ ↦ known.args.self.new.accounts
+                ≡ known.args.self.old.accounts ++ [ account known.args.id known.args.balance ]
+            | Err _ ↦ (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                × HasId known.args.id known.args.self.old.accounts
+          ]) (sym way.value-is)
+          (ap (λ ledger. ledger.accounts) known.end-self ∙ way.self-accounts-is ∙ way.push.ensures.value)
+  ];
+}
+
+pub impl-Ledger-set_balance {𝓁} : impl-Ledger-set_balance-needs {𝓁}
+impl-Ledger-set_balance = record {
+  at-id-requires = λ known. known.requires;
+  at_mut-requires = λ known. known.requires;
+  invariant_of-self = λ known.
+      record {
+        unique = subst Unique
+          (sym (known.at_mut.ensures.writes_back
+            ∙ ap (λ item. set known.args.self.old.accounts known.args.index item) known.end-value
+            ∙ sym (put_is_set known.args.self.old.accounts known.args.index
+                (account known.at-id.result.now.id known.args.balance))))
+          (unique_put known.args.self.old.accounts known.args.index known.at-id.result.now
+            known.args.balance known.ranges.self-invariant.unique known.requires
+            known.at-id.ensures.value);
+        bounded = subst Bounded
+          (sym (known.at_mut.ensures.writes_back
+            ∙ ap (λ item. set known.args.self.old.accounts known.args.index item) known.end-value
+            ∙ sym (put_is_set known.args.self.old.accounts known.args.index
+                (account known.at-id.result.now.id known.args.balance))))
+          (bounded_put known.args.self.old.accounts known.args.index known.at-id.result.now
+            known.args.balance known.ranges.self-invariant.bounded known.at-id.ensures.value
+            known.ranges.balance);
+      };
+  returns = λ known.
+      (known.at-id.result.now,
+        known.at-id.ensures.value,
+        ap (λ ledger. ledger.accounts) known.end-self
+          ∙ known.at_mut.ensures.writes_back
+          ∙ ap (λ item. set known.args.self.old.accounts known.args.index item) known.end-value
+          ∙ sym (put_is_set known.args.self.old.accounts known.args.index
+              (account known.at-id.result.now.id known.args.balance)));
+}
+
+pub impl-Ledger-deposit {𝓁} : impl-Ledger-deposit-needs {𝓁}
+impl-Ledger-deposit = record {
+  at-current-requires = λ known. (seen_some known.in-Some.is known.find.ensures.value).0;
+  set_balance-requires = λ known. (seen_some known.in-Some.is known.find.ensures.value).0;
+  returns = λ known. elim known.match-find.branch [
+    | inl missing ↦
+        subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.id (value - known.args.amount)
+                  × (known.args.self.new.accounts ≡ credit known.args.id known.args.amount known.args.self.old.accounts)
+                  × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts + known.args.amount)
+            | Err error ↦
+                  (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                      | Overflow ↦ elim (balance_of known.args.id known.args.self.old.accounts) [
+                          | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                          | None ↦ ⊥
+                        ]
+                      | _ ↦ ⊥
+                    ]
+          ]) (sym missing.value-is)
+          (ap (λ ledger. ledger.accounts) missing.end-self,
+            (refl, seen_none missing.in-None.is known.find.ensures.value))
+    | inr found ↦
+        subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.id (value - known.args.amount)
+                  × (known.args.self.new.accounts ≡ credit known.args.id known.args.amount known.args.self.old.accounts)
+                  × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts + known.args.amount)
+            | Err error ↦
+                  (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                      | Overflow ↦ elim (balance_of known.args.id known.args.self.old.accounts) [
+                          | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                          | None ↦ ⊥
+                        ]
+                      | _ ↦ ⊥
+                    ]
+          ]) (sym found.value-is)
+          (elim found.match-checked_add.branch [
+            | inl overflow ↦
+                subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.args.self.old.accounts known.args.id (value - known.args.amount)
+                          × (known.args.self.new.accounts ≡ credit known.args.id known.args.amount known.args.self.old.accounts)
+                          × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts + known.args.amount)
+                    | Err error ↦
+                          (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                              | Overflow ↦ elim (balance_of known.args.id known.args.self.old.accounts) [
+                                  | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                  | None ↦ ⊥
+                                ]
+                              | _ ↦ ⊥
+                            ]
+                  ]) (sym overflow.value-is)
+                  (ap (λ ledger. ledger.accounts) overflow.end-self,
+                    let hit = seen_some found.in-Some.is known.find.ensures.value in
+                    let balanced = found_balance known.args.self.old.accounts found.in-Some.field-0
+                        known.args.id found.at-current.result.now known.ranges.self-invariant.unique
+                        hit.1 found.at-current.ensures.value in
+                    subst (λ got. elim got [
+                        | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                        | None ↦ ⊥
+                      ]) (sym balanced)
+                      (grind only (found.checked_add.ensures.value, overflow.in-None-checked_add.is,
+                        found.at-current.range-balance)))
+            | inr done ↦
+                subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.args.self.old.accounts known.args.id (value - known.args.amount)
+                          × (known.args.self.new.accounts ≡ credit known.args.id known.args.amount known.args.self.old.accounts)
+                          × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts + known.args.amount)
+                    | Err error ↦
+                          (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                              | Overflow ↦ elim (balance_of known.args.id known.args.self.old.accounts) [
+                                  | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                  | None ↦ ⊥
+                                ]
+                              | _ ↦ ⊥
+                            ]
+                  ]) (sym done.value-is)
+                  (let hit = seen_some found.in-Some.is known.find.ensures.value in
+                    let (seen, at, written) = done.set_balance.ensures.value in
+                    let same = has_at_same known.args.self.old.accounts found.in-Some.field-0
+                        seen found.at-current.result.now at found.at-current.ensures.value in
+                    let id_is = has_at_id known.args.self.old.accounts found.in-Some.field-0
+                        known.args.id seen at hit.1 in
+                    let added : done.in-Some-checked_add.field-0
+                        ≡ found.at-current.result.now.balance + known.args.amount =
+                        grind only (found.checked_add.ensures.value, done.in-Some-checked_add.is) in
+                    let credited = credit_unique_put known.args.self.old.accounts found.in-Some.field-0
+                        known.args.id known.args.amount seen known.ranges.self-invariant.unique hit.1 at in
+                    (found_balance known.args.self.old.accounts found.in-Some.field-0 known.args.id seen
+                        known.ranges.self-invariant.unique hit.1 at
+                      ∙ ap some (grind only (added, same)),
+                      written
+                        ∙ ap (λ balance. put known.args.self.old.accounts found.in-Some.field-0
+                            (account seen.id balance)) (added ∙ ap (λ item. item.balance + known.args.amount) (sym same))
+                        ∙ sym credited,
+                      ap sum written
+                        ∙ grind only (credited, sum_credit known.args.self.old.accounts known.args.id
+                            known.args.amount known.ranges.self-invariant.unique
+                            (id_at_has known.args.self.old.accounts found.in-Some.field-0 known.args.id hit.1),
+                          added, same, id_is)))
+          ])
+  ];
+}
+
+pub impl-Ledger-withdraw {𝓁} : impl-Ledger-withdraw-needs {𝓁}
+impl-Ledger-withdraw = record {
+  at-current-requires = λ known. (seen_some known.in-Some.is known.find.ensures.value).0;
+  overflow_sub-next = λ known. known.if-current-amount.is;
+  set_balance-requires = λ known. (seen_some known.in-Some.is known.find.ensures.value).0;
+  returns = λ known. elim known.match-find.branch [
+    | inl missing ↦
+        subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.id (value + known.args.amount)
+                  × (known.args.self.new.accounts ≡ debit known.args.id known.args.amount known.args.self.old.accounts)
+                  × (sum known.args.self.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+            | Err error ↦
+                  (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                      | Insufficient needed available ↦
+                            (needed ≡ known.args.amount)
+                            × HasBalance known.args.self.old.accounts known.args.id available
+                            × (available < known.args.amount)
+                      | _ ↦ ⊥
+                    ]
+          ]) (sym missing.value-is)
+          (ap (λ ledger. ledger.accounts) missing.end-self,
+            (refl, seen_none missing.in-None.is known.find.ensures.value))
+    | inr found ↦
+        subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.id (value + known.args.amount)
+                  × (known.args.self.new.accounts ≡ debit known.args.id known.args.amount known.args.self.old.accounts)
+                  × (sum known.args.self.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+            | Err error ↦
+                  (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                      | Insufficient needed available ↦
+                            (needed ≡ known.args.amount)
+                            × HasBalance known.args.self.old.accounts known.args.id available
+                            × (available < known.args.amount)
+                      | _ ↦ ⊥
+                    ]
+          ]) (sym found.value-is)
+          (elim found.if-current-amount.branch [
+            | inl short ↦
+                subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.args.self.old.accounts known.args.id (value + known.args.amount)
+                          × (known.args.self.new.accounts ≡ debit known.args.id known.args.amount known.args.self.old.accounts)
+                          × (sum known.args.self.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+                    | Err error ↦
+                          (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                              | Insufficient needed available ↦
+                                    (needed ≡ known.args.amount)
+                                    × HasBalance known.args.self.old.accounts known.args.id available
+                                    × (available < known.args.amount)
+                              | _ ↦ ⊥
+                            ]
+                  ]) (sym short.value-is)
+                  (ap (λ ledger. ledger.accounts) short.end-self,
+                    (refl,
+                      found_balance known.args.self.old.accounts found.in-Some.field-0 known.args.id
+                        found.at-current.result.now known.ranges.self-invariant.unique
+                        (seen_some found.in-Some.is known.find.ensures.value).1
+                        found.at-current.ensures.value,
+                      short.if-current-amount.is))
+            | inr done ↦
+                subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.args.self.old.accounts known.args.id (value + known.args.amount)
+                          × (known.args.self.new.accounts ≡ debit known.args.id known.args.amount known.args.self.old.accounts)
+                          × (sum known.args.self.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+                    | Err error ↦
+                          (known.args.self.new.accounts ≡ known.args.self.old.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.id) × ¬ (HasId known.args.id known.args.self.old.accounts)
+                              | Insufficient needed available ↦
+                                    (needed ≡ known.args.amount)
+                                    × HasBalance known.args.self.old.accounts known.args.id available
+                                    × (available < known.args.amount)
+                              | _ ↦ ⊥
+                            ]
+                  ]) (sym done.value-is)
+                  (let hit = seen_some found.in-Some.is known.find.ensures.value in
+                    let (seen, at, written) = done.set_balance.ensures.value in
+                    let same = has_at_same known.args.self.old.accounts found.in-Some.field-0
+                        seen found.at-current.result.now at found.at-current.ensures.value in
+                    let id_is = has_at_id known.args.self.old.accounts found.in-Some.field-0
+                        known.args.id seen at hit.1 in
+                    let lowered : done.next.result ≡ found.at-current.result.now.balance - known.args.amount =
+                        done.next.is in
+                    let debited = debit_unique_put known.args.self.old.accounts found.in-Some.field-0
+                        known.args.id known.args.amount seen known.ranges.self-invariant.unique hit.1 at in
+                    (found_balance known.args.self.old.accounts found.in-Some.field-0 known.args.id seen
+                        known.ranges.self-invariant.unique hit.1 at
+                      ∙ ap some (grind only (lowered, same, done.if-current-amount.is)),
+                      written
+                        ∙ ap (λ balance. put known.args.self.old.accounts found.in-Some.field-0
+                            (account seen.id balance))
+                            (lowered ∙ ap (λ item. item.balance - known.args.amount) (sym same))
+                        ∙ sym debited,
+                      ap (λ items. sum items + known.args.amount) written
+                        ∙ grind only (debited, sum_debit known.args.self.old.accounts known.args.id
+                            known.args.amount found.in-Some.field-0 seen known.ranges.self-invariant.unique
+                            hit.1 at (grind only (done.if-current-amount.is, same)),
+                          lowered, same, id_is)))
+          ])
+  ];
+}
+
+refuse_refund : (error : LedgerError) (from amount : ℕ) (accounts : List Account)
+    → (elim error [
+          | Missing missing_id ↦ (missing_id ≡ from) × ¬ (HasId from accounts)
+          | Overflow ↦ elim (balance_of from accounts) [
+              | Some balance ↦ 2 ^ 64 ≤ balance + amount
+              | None ↦ ⊥
+            ]
+          | _ ↦ ⊥
+        ])
+    → HasId from accounts
+    → (balance : ℕ) × (balance_of from accounts ≡ some balance) × (balance + amount < 2 ^ 64)
+    → ⊥
+refuse_refund (Missing _) from amount accounts detail present _ = detail.1 present
+refuse_refund Overflow from amount accounts detail _ (balance, balanced, fits) =
+    let too_big = subst (λ got. elim got [
+        | Some seen ↦ 2 ^ 64 ≤ seen + amount
+        | None ↦ ⊥
+      ]) balanced detail in
+    grind only (too_big, fits)
+refuse_refund (Exists _) _ _ _ detail _ _ = detail
+refuse_refund (Insufficient _ _) _ _ _ detail _ _ = detail
+refuse_refund SameAccount _ _ _ detail _ _ = detail
+
+pub impl-Ledger-transfer {𝓁} : impl-Ledger-transfer-needs {𝓁}
+impl-Ledger-transfer = record {
+  returns-then-from-to = λ known. ap (λ ledger. ledger.accounts) known.end-self;
+  returns = λ known. elim known.match-withdraw.branch [
+    | inl failed ↦
+        let refused = subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.from (value + known.args.amount)
+                  × (known.borrow-withdraw.new.accounts ≡ debit known.args.from known.args.amount known.args.self.old.accounts)
+                  × (sum known.borrow-withdraw.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+            | Err error ↦
+                  (known.borrow-withdraw.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.from) × ¬ (HasId known.args.from known.args.self.old.accounts)
+                      | Insufficient needed available ↦
+                            (needed ≡ known.args.amount)
+                            × HasBalance known.args.self.old.accounts known.args.from available
+                            × (available < known.args.amount)
+                      | _ ↦ ⊥
+                    ]
+          ]) failed.in-Err.is known.withdraw.ensures.value in
+        subst (λ result. elim result [
+            | Ok _ ↦
+                  (known.args.self.new.accounts ≡ moved known.args.self.old.accounts known.args.from known.args.to known.args.amount)
+                  × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts)
+            | Err _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts
+          ]) (sym failed.value-is)
+          (ap (λ ledger. ledger.accounts) failed.end-self ∙ refused.0)
+    | inr paid ↦
+        let withdrawn = subst (λ result. elim result [
+            | Ok value ↦
+                  HasBalance known.args.self.old.accounts known.args.from (value + known.args.amount)
+                  × (known.borrow-withdraw.new.accounts ≡ debit known.args.from known.args.amount known.args.self.old.accounts)
+                  × (sum known.borrow-withdraw.new.accounts + known.args.amount ≡ sum known.args.self.old.accounts)
+            | Err error ↦
+                  (known.borrow-withdraw.new.accounts ≡ known.args.self.old.accounts)
+                  × elim error [
+                      | Missing missing_id ↦ (missing_id ≡ known.args.from) × ¬ (HasId known.args.from known.args.self.old.accounts)
+                      | Insufficient needed available ↦
+                            (needed ≡ known.args.amount)
+                            × HasBalance known.args.self.old.accounts known.args.from available
+                            × (available < known.args.amount)
+                      | _ ↦ ⊥
+                    ]
+          ]) paid.in-Ok.is known.withdraw.ensures.value in
+        subst (λ result. elim result [
+            | Ok _ ↦
+                  (known.args.self.new.accounts ≡ moved known.args.self.old.accounts known.args.from known.args.to known.args.amount)
+                  × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts)
+            | Err _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts
+          ]) (sym paid.value-is)
+          (elim paid.match-deposit.branch [
+            | inl credited ↦
+                let deposited = subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.borrow-withdraw.new.accounts known.args.to (value - known.args.amount)
+                          × (paid.borrow-deposit.new.accounts ≡ credit known.args.to known.args.amount known.borrow-withdraw.new.accounts)
+                          × (sum paid.borrow-deposit.new.accounts ≡ sum known.borrow-withdraw.new.accounts + known.args.amount)
+                    | Err error ↦
+                          (paid.borrow-deposit.new.accounts ≡ known.borrow-withdraw.new.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.to) × ¬ (HasId known.args.to known.borrow-withdraw.new.accounts)
+                              | Overflow ↦ elim (balance_of known.args.to known.borrow-withdraw.new.accounts) [
+                                  | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                  | None ↦ ⊥
+                                ]
+                              | _ ↦ ⊥
+                            ]
+                  ]) credited.in-Ok-deposit.is paid.deposit.ensures.value in
+                subst (λ result. elim result [
+                    | Ok _ ↦
+                          (known.args.self.new.accounts ≡ moved known.args.self.old.accounts known.args.from known.args.to known.args.amount)
+                          × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts)
+                    | Err _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts
+                  ]) (sym credited.value-is)
+                  (ap (λ ledger. ledger.accounts) credited.end-self
+                      ∙ deposited.1
+                      ∙ ap (λ items. credit known.args.to known.args.amount items) withdrawn.1,
+                    ap sum (ap (λ ledger. ledger.accounts) credited.end-self)
+                      ∙ deposited.2
+                      ∙ withdrawn.2)
+            | inr bounced ↦
+                let refused = subst (λ result. elim result [
+                    | Ok value ↦
+                          HasBalance known.borrow-withdraw.new.accounts known.args.to (value - known.args.amount)
+                          × (paid.borrow-deposit.new.accounts ≡ credit known.args.to known.args.amount known.borrow-withdraw.new.accounts)
+                          × (sum paid.borrow-deposit.new.accounts ≡ sum known.borrow-withdraw.new.accounts + known.args.amount)
+                    | Err error ↦
+                          (paid.borrow-deposit.new.accounts ≡ known.borrow-withdraw.new.accounts)
+                          × elim error [
+                              | Missing missing_id ↦ (missing_id ≡ known.args.to) × ¬ (HasId known.args.to known.borrow-withdraw.new.accounts)
+                              | Overflow ↦ elim (balance_of known.args.to known.borrow-withdraw.new.accounts) [
+                                  | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                  | None ↦ ⊥
+                                ]
+                              | _ ↦ ⊥
+                            ]
+                  ]) bounced.in-Err-deposit.is paid.deposit.ensures.value in
+                let present = has_balance_id known.args.self.old.accounts known.args.from
+                    (paid.in-Ok.field-0 + known.args.amount) withdrawn.0 in
+                let (index, found_id) = find_id known.args.self.old.accounts known.args.from present in
+                let (old, found) = has_at_of_index known.args.self.old.accounts index known.args.from found_id in
+                let enough : known.args.amount ≤ old.balance =
+                    grind only (withdrawn.0,
+                      found_balance known.args.self.old.accounts index known.args.from old
+                        known.ranges.self-invariant.unique found_id found) in
+                subst (λ result. elim result [
+                    | Ok _ ↦
+                          (known.args.self.new.accounts ≡ moved known.args.self.old.accounts known.args.from known.args.to known.args.amount)
+                          × (sum known.args.self.new.accounts ≡ sum known.args.self.old.accounts)
+                    | Err _ ↦ known.args.self.new.accounts ≡ known.args.self.old.accounts
+                  ]) (sym bounced.value-is)
+                  (elim bounced.match-deposit-in-Err.branch [
+                    | inl back ↦
+                        let restored = subst (λ result. elim result [
+                            | Ok value ↦
+                                  HasBalance paid.borrow-deposit.new.accounts known.args.from (value - known.args.amount)
+                                  × (known.args.self.new.accounts ≡ credit known.args.from known.args.amount paid.borrow-deposit.new.accounts)
+                                  × (sum known.args.self.new.accounts ≡ sum paid.borrow-deposit.new.accounts + known.args.amount)
+                            | Err error ↦
+                                  (known.args.self.new.accounts ≡ paid.borrow-deposit.new.accounts)
+                                  × elim error [
+                                      | Missing missing_id ↦ (missing_id ≡ known.args.from) × ¬ (HasId known.args.from paid.borrow-deposit.new.accounts)
+                                      | Overflow ↦ elim (balance_of known.args.from paid.borrow-deposit.new.accounts) [
+                                          | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                          | None ↦ ⊥
+                                        ]
+                                      | _ ↦ ⊥
+                                    ]
+                          ]) back.in-Ok-deposit-2.is bounced.deposit-in-Err.ensures.value in
+                        restored.1
+                          ∙ ap (λ items. credit known.args.from known.args.amount items) refused.0
+                          ∙ ap (λ items. credit known.args.from known.args.amount items) withdrawn.1
+                          ∙ debit_then_credit known.args.self.old.accounts known.args.from known.args.amount
+                              index old known.ranges.self-invariant.unique found_id found enough
+                    | inr back ↦
+                        let rolled = subst (λ result. elim result [
+                            | Ok value ↦
+                                  HasBalance paid.borrow-deposit.new.accounts known.args.from (value - known.args.amount)
+                                  × (known.args.self.new.accounts ≡ credit known.args.from known.args.amount paid.borrow-deposit.new.accounts)
+                                  × (sum known.args.self.new.accounts ≡ sum paid.borrow-deposit.new.accounts + known.args.amount)
+                            | Err error ↦
+                                  (known.args.self.new.accounts ≡ paid.borrow-deposit.new.accounts)
+                                  × elim error [
+                                      | Missing missing_id ↦ (missing_id ≡ known.args.from) × ¬ (HasId known.args.from paid.borrow-deposit.new.accounts)
+                                      | Overflow ↦ elim (balance_of known.args.from paid.borrow-deposit.new.accounts) [
+                                          | Some balance ↦ 2 ^ 64 ≤ balance + known.args.amount
+                                          | None ↦ ⊥
+                                        ]
+                                      | _ ↦ ⊥
+                                    ]
+                          ]) back.in-Err-deposit-2.is bounced.deposit-in-Err.ensures.value in
+                        let lowered = balance_after_debit known.args.self.old.accounts index known.args.from
+                            known.args.amount old known.ranges.self-invariant.unique found_id found enough in
+                        let still = subst (λ items. balance_of known.args.from items ≡ some (old.balance - known.args.amount))
+                            (sym (refused.0 ∙ withdrawn.1)) lowered in
+                        let fits : (old.balance - known.args.amount) + known.args.amount < 2 ^ 64 =
+                            grind only (enough,
+                              bounded_at known.args.self.old.accounts index old
+                                known.ranges.self-invariant.bounded found) in
+                        absurd (refuse_refund back.in-Err-deposit-2.field-0 known.args.from known.args.amount
+                          paid.borrow-deposit.new.accounts rolled.1
+                          (subst (λ items. HasId known.args.from items)
+                            (sym (refused.0 ∙ withdrawn.1))
+                            (has_balance_id (debit known.args.from known.args.amount known.args.self.old.accounts)
+                              known.args.from (old.balance - known.args.amount) lowered))
+                          (old.balance - known.args.amount, still, fits))
+                  ])
+          ])
+  ];
+}
